@@ -56,7 +56,6 @@ function recordToPoint(note: GrammarNoteRecord): GrammarPoint {
 type MobileBookPage = {
   id: string;
   kind: "explanation" | "examples";
-  markdown: string;
   part: number;
   partCount: number;
   point: GrammarPoint;
@@ -71,28 +70,11 @@ function withoutExampleBlocks(markdown: string) {
   }).join("\n\n").trim();
 }
 
-function mobileBookExplanationMarkdown(point: GrammarPoint) {
-  if (point.notesMarkdown) return withoutExampleBlocks(point.notesMarkdown);
-  const lines = [
-    ...point.connection.map((connection) => `- **접속:** ${connection}`),
-    `- **의미:** ${point.meaning}`,
-    "",
-    point.explanation,
-  ];
-  if (point.caution) lines.push("", `**주의:** ${point.caution}`);
-  return lines.join("\n");
-}
-
-function mobileBookExamplesMarkdown(point: GrammarPoint) {
-  return ["**예문**", "", ...point.examples.map((example, index) => `${index + 1}. ${example.japanese}`)].join("\n");
-}
-
 function mobileBookPages(points: GrammarPoint[]) {
   return points.flatMap((point): MobileBookPage[] => [
     {
       id: `${point.id}-explanation`,
       kind: "explanation",
-      markdown: mobileBookExplanationMarkdown(point),
       part: 1,
       partCount: 2,
       point,
@@ -100,7 +82,6 @@ function mobileBookPages(points: GrammarPoint[]) {
     {
       id: `${point.id}-examples`,
       kind: "examples",
-      markdown: mobileBookExamplesMarkdown(point),
       part: 2,
       partCount: 2,
       point,
@@ -312,7 +293,7 @@ function GrammarBookSet({ set, points, pointById }: { set: GrammarSet; points: G
         <article onTouchStart={(event) => { const touch = event.changedTouches[0]; mobileTouchStart.current = { x: touch.clientX, y: touch.clientY }; }} onTouchEnd={mobileTouchEnd} className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border border-app-border bg-app-surface px-5 py-4 shadow-sm" aria-label="문법 책 현재 페이지" aria-live="polite">
           <div className="flex items-start justify-between gap-3"><h2 className="jp text-xl font-black leading-tight text-app-accent">{currentMobilePage.point.pattern}</h2><Badge variant="muted">{currentPageKind} {currentMobilePage.part}/{currentMobilePage.partCount}</Badge></div>
           <p className="mt-1 truncate text-[11px] text-app-muted">{currentMobilePage.point.sourceFile ?? set.sourceFile}</p>
-          <MarkdownDocument markdown={currentMobilePage.markdown} compact />
+          {currentMobilePage.kind === "explanation" ? <GrammarExplanation point={currentMobilePage.point} showMeta /> : <GrammarExamples point={currentMobilePage.point} />}
         </article>
         <nav aria-label="문법 책 페이지" className="mt-2 grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-2xl border border-app-border bg-app-surface p-2 shadow-lg">
           <Button variant="outline" disabled={mobilePage === 0} onClick={() => turnMobilePage(mobilePage - 1)}><ChevronLeft aria-hidden="true" className="h-4 w-4" />이전</Button>
@@ -356,12 +337,27 @@ function GrammarArticle({ point, id = point.id }: { point: GrammarPoint; id?: st
   if (point.notesMarkdown) return <section id={id} className="scroll-mt-24 border-t border-app-border pt-7 first:border-t-0 first:pt-0"><h3 className="jp text-2xl font-black text-app-accent">{point.pattern}</h3><p className="mt-2 text-xs text-app-muted">{point.sourceFile}</p><MarkdownDocument markdown={withoutExampleBlocks(point.notesMarkdown)} compact /><GrammarExamples point={point} /></section>;
   return <section id={id} className="scroll-mt-24 border-t border-app-border pt-7 first:border-t-0 first:pt-0">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="jp text-2xl font-black text-app-accent">{point.pattern}</h3><p className="jp mt-1 text-xs text-app-muted">{point.reading}</p></div><div className="flex flex-wrap gap-1.5">{point.keywords.map((keyword) => <Badge key={keyword} variant="muted">{keyword}</Badge>)}</div></div>
-    <p className="mt-4 text-lg font-black text-app-meaning">{point.meaning}</p>
-    <p className="mt-3 text-sm leading-7">{point.explanation}</p>
-    <div className="mt-5 rounded-xl border-l-4 border-app-accent bg-app-raised px-4 py-3"><p className="text-xs font-black uppercase tracking-wider text-app-accent">접속</p><ul className="mt-2 space-y-1 text-sm leading-6">{point.connection.map((connection) => <li key={connection} className="jp">{connection}</li>)}</ul></div>
-    {point.caution ? <p className="mt-4 text-sm leading-6 text-app-warning"><strong>주의.</strong> {point.caution}</p> : null}
+    <GrammarExplanation point={point} />
     <GrammarExamples point={point} />
   </section>;
+}
+
+function GrammarExplanation({ point, showMeta = false }: { point: GrammarPoint; showMeta?: boolean }) {
+  if (point.notesMarkdown) return <MarkdownDocument markdown={withoutExampleBlocks(point.notesMarkdown)} compact />;
+
+  return <>
+    {showMeta && (point.reading || point.keywords.length) ? <div className="mt-3 flex flex-wrap items-center gap-2">
+      {point.reading ? <span className="jp text-xs text-app-muted">{point.reading}</span> : null}
+      {point.keywords.map((keyword) => <Badge key={keyword} variant="muted">{keyword}</Badge>)}
+    </div> : null}
+    <div role="group" aria-label="의미"><p className="mt-4 text-lg font-black text-app-meaning">{point.meaning}</p></div>
+    <p className="mt-3 text-sm leading-7">{point.explanation}</p>
+    <div role="group" aria-label="접속" className="mt-5 rounded-xl border-l-4 border-app-accent bg-app-raised px-4 py-3">
+      <p className="text-xs font-black uppercase tracking-wider text-app-accent">접속</p>
+      <ul className="mt-2 space-y-1 text-sm leading-6">{point.connection.map((connection) => <li key={connection} className="jp">{connection}</li>)}</ul>
+    </div>
+    {point.caution ? <p role="note" aria-label="주의" className="mt-4 text-sm leading-6 text-app-warning"><strong>주의.</strong> {point.caution}</p> : null}
+  </>;
 }
 
 function GrammarExamples({ point }: { point: GrammarPoint }) {

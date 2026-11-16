@@ -74,6 +74,9 @@ describe("grammar page", () => {
     expect(screen.getByRole("status")).toHaveTextContent("1개 문형을 찾았습니다.");
     expect(screen.getAllByRole("heading", { name: "～を余儀なくされる" })).toHaveLength(2);
     expect(screen.queryByRole("heading", { name: "～を皮切りに" })).not.toBeInTheDocument();
+    const mobilePage = screen.getByRole("article", { name: "문법 책 현재 페이지" });
+    expect(within(mobilePage).getByRole("group", { name: "의미" })).toHaveTextContent("강요당하다");
+    expect(within(mobilePage).getByRole("group", { name: "접속" })).toHaveClass("border-l-4", "bg-app-raised");
   });
 
   it("turns an imported Markdown document into card and book sets", async () => {
