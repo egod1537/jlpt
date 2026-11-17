@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GrammarPage } from "@/components/grammar/grammar-page";
@@ -95,6 +95,9 @@ describe("grammar page", () => {
     expect(screen.getAllByRole("heading", { name: "～(ら)れる" })).toHaveLength(2);
     const mobilePage = screen.getByRole("article", { name: "문법 책 현재 페이지" });
     expect(within(mobilePage).queryByText(/この曲を聴くと/)).not.toBeInTheDocument();
+    expect(within(mobilePage).getByText("설명 1/2")).toBeVisible();
+    fireEvent.touchStart(mobilePage, { changedTouches: [{ clientX: 300, clientY: 100 }] });
+    fireEvent.touchEnd(mobilePage, { changedTouches: [{ clientX: 100, clientY: 100 }] });
     expect(within(mobilePage).getByText("설명 1/2")).toBeVisible();
     await user.click(screen.getByRole("button", { name: /예문 보기/ }));
     expect(within(mobilePage).getByText(/この曲を聴くと/)).toBeVisible();

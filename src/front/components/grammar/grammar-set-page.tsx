@@ -237,7 +237,6 @@ function GrammarRestartDialog({ open, onOpenChange, onConfirm }: { open: boolean
 function GrammarBookSet({ set, points, pointById }: { set: GrammarSet; points: GrammarPoint[]; pointById: Map<string, GrammarPoint> }) {
   const [query, setQuery] = useState("");
   const [mobilePage, setMobilePage] = useState(0);
-  const mobileTouchStart = useRef<{ x: number; y: number } | null>(null);
   const normalized = query.trim().toLocaleLowerCase();
   const visiblePoints = useMemo(() => points.filter((point) => {
     if (!normalized) return true;
@@ -256,16 +255,6 @@ function GrammarBookSet({ set, points, pointById }: { set: GrammarSet; points: G
   const turnMobilePage = (next: number) => {
     if (next < 0 || next >= mobilePages.length) return;
     setMobilePage(next);
-  };
-
-  const mobileTouchEnd = (event: TouchEvent) => {
-    if (!mobileTouchStart.current) return;
-    const touch = event.changedTouches[0];
-    const dx = touch.clientX - mobileTouchStart.current.x;
-    const dy = touch.clientY - mobileTouchStart.current.y;
-    mobileTouchStart.current = null;
-    if (Math.abs(dx) < 50 || Math.abs(dx) <= Math.abs(dy)) return;
-    turnMobilePage(mobilePage + (dx < 0 ? 1 : -1));
   };
 
   return <section aria-label={`${set.title} 책`}>
@@ -290,7 +279,7 @@ function GrammarBookSet({ set, points, pointById }: { set: GrammarSet; points: G
       {currentMobilePage ? <>
         <div className="mt-2 flex shrink-0 items-center justify-between text-[11px] font-bold text-app-muted"><span>{normalized ? `검색 결과 ${visiblePoints.length}개 · ${currentPageKind}` : `${currentPageKind} · 이 문형 ${currentMobilePage.part}/${currentMobilePage.partCount}`}</span><span className="tabular-nums">{mobilePage + 1} / {mobilePages.length}</span></div>
         <div className="my-2 h-1 shrink-0 overflow-hidden rounded-full bg-app-raised"><div className="h-full rounded-full bg-app-meaning transition-[width]" style={{ width: `${(mobilePage + 1) / mobilePages.length * 100}%` }} /></div>
-        <article onTouchStart={(event) => { const touch = event.changedTouches[0]; mobileTouchStart.current = { x: touch.clientX, y: touch.clientY }; }} onTouchEnd={mobileTouchEnd} className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border border-app-border bg-app-surface px-5 py-4 shadow-sm" aria-label="문법 책 현재 페이지" aria-live="polite">
+        <article className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain rounded-2xl border border-app-border bg-app-surface px-5 py-4 shadow-sm" aria-label="문법 책 현재 페이지" aria-live="polite">
           <div className="flex items-start justify-between gap-3"><h2 className="jp text-xl font-black leading-tight text-app-accent">{currentMobilePage.point.pattern}</h2><Badge variant="muted">{currentPageKind} {currentMobilePage.part}/{currentMobilePage.partCount}</Badge></div>
           <p className="mt-1 truncate text-[11px] text-app-muted">{currentMobilePage.point.sourceFile ?? set.sourceFile}</p>
           {currentMobilePage.kind === "explanation" ? <GrammarExplanation point={currentMobilePage.point} showMeta /> : <GrammarExamples point={currentMobilePage.point} />}
