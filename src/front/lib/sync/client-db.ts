@@ -49,10 +49,14 @@ export async function deviceId() {
 
 export async function outboxCounts() {
   const db = await clientDatabase();
-  const records = await db.getAll("outbox");
+  const [pending, conflicts, rejected] = await Promise.all([
+    db.countFromIndex("outbox", "status", "pending"),
+    db.countFromIndex("outbox", "status", "conflict"),
+    db.countFromIndex("outbox", "status", "rejected"),
+  ]);
   return {
-    pending: records.filter((record) => record.status === "pending").length,
-    conflicts: records.filter((record) => record.status === "conflict" || record.status === "rejected").length,
+    pending,
+    conflicts: conflicts + rejected,
   };
 }
 

@@ -146,6 +146,8 @@ export function MobileStudyPage() {
   const [restartPending, setRestartPending] = useState(false);
   const revision = useRef(1);
   const ratingLock = useRef(false);
+  const favoriteLock = useRef(false);
+  const persistenceQueue = useRef<Promise<void>>(Promise.resolve());
   const startLock = useRef(false);
   const restartLock = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
@@ -256,6 +258,12 @@ export function MobileStudyPage() {
     revision.current = expected + 1;
   }, [queueMutation, sessionId]);
 
+  const enqueuePersistence = useCallback((task: () => Promise<void>) => {
+    const pending = persistenceQueue.current.then(task);
+    persistenceQueue.current = pending.catch(() => undefined);
+    return pending;
+  }, []);
+
   const begin = useCallback(async (existing?: Session) => {
     if (startLock.current) return;
     startLock.current = true;
@@ -344,47 +352,60 @@ export function MobileStudyPage() {
   }, [begin, explicitStart, initialized, resumableSessions, router]);
 
   const pause = useCallback(async () => {
-    try { await saveSession({ queue: roundQueue, loopMode, results, position: results.length, revealed: false, status: "paused" }); }
+    try {
+      await persistenceQueue.current;
+      await saveSession({ queue: roundQueue, loopMode, results, position: results.length, revealed: false, status: "paused" });
+    }
     catch { setNotice("학습 상태를 저장하지 못해 화면을 닫지 않았습니다."); return; }
     router.push("/books");
   }, [loopMode, results, roundQueue, router, saveSession, setNotice]);
 
-  const toggleLoop = useCallback(async () => {
+  const toggleLoop = useCallback(() => {
     const next = !loopMode;
-    try { await saveSession({ loopMode: next, queue: roundQueue, results, status: "active" }); setLoopMode(next); }
-    catch { setNotice("반복 설정을 저장하지 못했습니다."); }
-  }, [loopMode, results, roundQueue, saveSession, setLoopMode, setNotice]);
+    setLoopMode(next);
+    void enqueuePersistence(() => saveSession({ loopMode: next, queue: roundQueue, results, status: "active" }))
+      .catch(() => setNotice("반복 설정을 저장하지 못했습니다."));
+  }, [enqueuePersistence, loopMode, results, roundQueue, saveSession, setLoopMode, setNotice]);
 
   const toggleFavorite = useCallback(async () => {
-    if (!entry) return;
+    if (!entry || favoriteLock.current) return;
+    favoriteLock.current = true;
     const next = !entry.bookmarked;
+    const updateFavorite = (bookmarked: boolean, bookmarkRevision: number) => setCards((current) => current.map((item) => item.wordId !== card?.wordId ? item : { ...item, representative: { ...item.representative, bookmarked, bookmarkRevision }, occurrences: item.occurrences.map((occurrence) => occurrence.entryId === entry.entryId ? { ...occurrence, bookmarked, bookmarkRevision } : occurrence) }));
+    updateFavorite(next, next ? entry.bookmarkRevision : 0);
     try {
       await queueMutation({ type: "bookmark.set", ...(entry.bookmarkRevision ? { expectedRevision: entry.bookmarkRevision } : {}), payload: { entryId: entry.entryId, bookmarked: next } });
-      setCards((current) => current.map((item) => item.wordId !== card?.wordId ? item : { ...item, representative: { ...item.representative, bookmarked: next, bookmarkRevision: next ? item.representative.bookmarkRevision : 0 }, occurrences: item.occurrences.map((occurrence) => occurrence.entryId === entry.entryId ? { ...occurrence, bookmarked: next, bookmarkRevision: next ? occurrence.bookmarkRevision : 0 } : occurrence) }));
-    } catch { setNotice("즐겨찾기를 저장하지 못했습니다."); }
+    } catch {
+      updateFavorite(entry.bookmarked, entry.bookmarkRevision);
+      setNotice("즐겨찾기를 저장하지 못했습니다.");
+    } finally {
+      favoriteLock.current = false;
+    }
   }, [card?.wordId, entry, queueMutation, setCards, setNotice]);
 
-  const rate = useCallback(async (rating: Rating) => {
+  const rate = useCallback((rating: Rating) => {
     if (!card || ratingLock.current) return;
     ratingLock.current = true; setNotice("");
+    performance.mark("study-card-transition-start");
     const occurredAt = new Date().toISOString();
     const result = { wordId: card.wordId, rating, occurredAt };
     const nextResults = [...results, result];
     const nextQueue = nextStudyQueue(roundQueue, card.wordId, rating, loopMode);
     const latestRatings = Object.fromEntries(nextResults.map((item) => [item.wordId, item.rating]));
-    try {
-      await queueMutation({ operationId: crypto.randomUUID(), occurredAt, type: "review.rate", payload: { wordId: card.wordId, rating, sessionId, context: mode === "due" ? "scheduled" : card.review.lastReviewedAt ? "manual" : "new" } });
-      await saveSession({ queue: nextQueue, loopMode, results: nextResults, position: nextResults.length, revealed: false, ratings: latestRatings, status: nextQueue.length ? "active" : "completed" });
-    } catch {
-      setNotice("평가 또는 학습 큐를 영구 저장하지 못했습니다. 다시 누르지 말고 페이지를 새로 열어 상태를 확인해 주세요.");
-      return;
-    }
-    performance.mark("study-card-transition-start");
-    setResults(nextResults); setRoundQueue(nextQueue); setShowMeaning(false); setShowReading(false);
-    requestAnimationFrame(() => { performance.mark("study-card-transition-end"); performance.measure("study-card-transition", "study-card-transition-start", "study-card-transition-end"); });
-    if (!nextQueue.length) setPhase("complete");
-    ratingLock.current = false;
-  }, [card, loopMode, mode, queueMutation, results, roundQueue, saveSession, sessionId, setNotice, setPhase, setResults, setRoundQueue, setShowMeaning, setShowReading]);
+    const durableRating = queueMutation({ operationId: crypto.randomUUID(), occurredAt, type: "review.rate", payload: { wordId: card.wordId, rating, sessionId, context: mode === "due" ? "scheduled" : card.review.lastReviewedAt ? "manual" : "new" } });
+    void durableRating.then(() => {
+      setResults(nextResults); setRoundQueue(nextQueue); setShowMeaning(false); setShowReading(false);
+      requestAnimationFrame(() => { performance.mark("study-card-transition-end"); performance.measure("study-card-transition", "study-card-transition-start", "study-card-transition-end"); });
+      if (!nextQueue.length) setPhase("complete");
+      void enqueuePersistence(() => saveSession({ queue: nextQueue, loopMode, results: nextResults, position: nextResults.length, revealed: false, ratings: latestRatings, status: nextQueue.length ? "active" : "completed" }))
+        .catch(() => setNotice("학습 큐를 기기에 저장하지 못했습니다. 평가는 보존됐지만, 종료 전에 저장 공간을 확인해 주세요."));
+    }, () => {
+      ratingLock.current = false;
+      setNotice("평가를 기기에 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 눌러 주세요.");
+    });
+  }, [card, enqueuePersistence, loopMode, mode, queueMutation, results, roundQueue, saveSession, sessionId, setNotice, setPhase, setResults, setRoundQueue, setShowMeaning, setShowReading]);
+
+  useEffect(() => { ratingLock.current = false; }, [roundQueue]);
 
   const restart = useCallback(async (onlyWrong: boolean) => {
     if (restartLock.current || !sessionId) return;
@@ -397,6 +418,7 @@ export function MobileStudyPage() {
     const wordIds = nextCards.map((item) => item.wordId);
     const bookIds = [...new Set(nextCards.flatMap((item) => item.occurrences.map((occurrence) => occurrence.bookId)))];
     try {
+      await persistenceQueue.current;
       await queueMutation({ type: "session.restart", targetId: sessionId, expectedRevision: revision.current, payload: { id, bookIds, mode: onlyWrong ? "weak" : mode, includeReview: onlyWrong ? true : includeReview, wordIds, queue: wordIds, loopMode: false, results: [], position: 0, revealed: false, ratings: {}, status: "active" } });
       setCards(nextCards); setRoundQueue(wordIds); setInitialWordIds(wordIds); setResults([]); setLoopMode(false); setShowMeaning(false); setShowReading(false); setSessionId(id); setSessionStartedAt(new Date().toISOString()); setElapsed(0); revision.current = 1; ratingLock.current = false; setRestartOpen(false); setNotice(""); setPhase("study");
     } catch {
