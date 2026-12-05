@@ -128,6 +128,13 @@ test("dark metadata, icons, accessibility and layout hold on every required view
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0f1218");
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(15, 18, 24)");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  const roundBadge = page.locator("[data-round-count]").first();
+  await expect(roundBadge).toBeVisible();
+  await expect(roundBadge).toHaveAttribute("aria-label", /^\d+회독 완료$/);
+  expect(await roundBadge.evaluate((element) => {
+    const icon = element.firstElementChild?.getBoundingClientRect();
+    return Boolean(icon && icon.width >= 36 && icon.height >= 36);
+  })).toBe(true);
   const bottomNavigation = await page.getByRole("navigation", { name: "주요 메뉴" }).evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return { position: getComputedStyle(element).position, bottomGap: window.innerHeight - rect.bottom };
