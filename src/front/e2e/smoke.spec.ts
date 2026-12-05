@@ -84,6 +84,25 @@ test("folder flashcards keep the selected learning scope title", async ({ page }
   await expect(title).toHaveText("독해");
 });
 
+test("completed study returns to the previous book range picker", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-1280", "navigation journey runs once");
+  await page.goto("/study?books=html-n1-yuui-79-84&rangeStart=0&rangeSize=1&start=1");
+  await expect(page.locator("article h1")).toBeVisible();
+  await page.getByRole("button", { name: /알고있음/ }).click();
+  await expect(page.getByRole("heading", { name: "학습을 마쳤습니다" })).toBeVisible();
+  await page.getByRole("button", { name: "세트 선택으로" }).click();
+  await expect(page).toHaveURL(/\/study\?books=html-n1-yuui-79-84&start=1$/);
+  await expect(page.getByRole("heading", { name: "학습 범위 선택" })).toBeVisible();
+  const fifty = page.getByRole("region", { name: "50장씩", exact: true });
+  await expect(fifty).toBeVisible();
+  await fifty.getByRole("link", { name: /1–50 50장 학습/ }).click();
+  await expect(page.locator("article h1")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "세트 선택으로 돌아가기" })).toBeVisible();
+  await page.getByRole("button", { name: "세트 선택으로 돌아가기" }).click();
+  await expect(page.getByRole("heading", { name: "학습 범위 선택" })).toBeVisible();
+});
+
 test("flashcards show optional nuance and example translations", async ({ page }) => {
   await page.goto("/study?books=html-n1-yuui-79-84&rangeStart=6&rangeSize=1&start=1");
   await expect(page.getByRole("heading", { name: "生地" })).toBeVisible();

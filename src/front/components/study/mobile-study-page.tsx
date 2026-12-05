@@ -14,6 +14,7 @@ import { shuffleNewRound } from "@/lib/study";
 import { resolveStudyTitle } from "@/lib/study-title";
 import { FittedStudyTerm, FittedStudyDetails } from "@/components/study/fitted-study-term";
 import { formatNuance } from "@/lib/format-nuance";
+import { normalizedStudyRangeMenuHref, sessionRangeMenuHref, studyRangeMenuHref } from "@/lib/study-return";
 
 type Rating = "again" | "hard" | "good" | "easy";
 type Mode = "all" | "unseen" | "due" | "weak";
@@ -27,6 +28,19 @@ type Phase = "initializing" | "loading" | "range" | "study" | "complete" | "empt
 type Filters = { minStar: number; bookmarks: boolean; pos: string; chunk: string };
 type CardRange = { start: number; end: number; count: number };
 type RangeMenu = { cards: Card[]; bookIds: string[]; mode: Mode; includeReview: boolean };
+
+const studySelectionStorageKey = (sessionId: string) => `jlpt-study-selection-v1:${sessionId}`;
+
+function readStudySelection(sessionId: string) {
+  try { return normalizedStudyRangeMenuHref(sessionStorage.getItem(studySelectionStorageKey(sessionId))); }
+  catch { return null; }
+}
+
+function rememberStudySelection(sessionId: string, href: string | null) {
+  if (!href) return;
+  try { sessionStorage.setItem(studySelectionStorageKey(sessionId), href); }
+  catch { /* navigation still works until this tab reloads */ }
+}
 
 function formatElapsed(milliseconds: number) {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -148,6 +162,7 @@ export function MobileStudyPage() {
   const ratingLock = useRef(false);
   const favoriteLock = useRef(false);
   const persistenceQueue = useRef<Promise<void>>(Promise.resolve());
+  const [rangeMenuReturnHref, setRangeMenuReturnHref] = useState(() => studyRangeMenuHref(search.toString()));
   const startLock = useRef(false);
   const restartLock = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
@@ -264,6 +279,16 @@ export function MobileStudyPage() {
     return pending;
   }, []);
 
+  const navigateToStudyParent = useCallback(() => {
+    if (rangeMenuReturnHref) window.location.assign(rangeMenuReturnHref);
+    else router.push("/books");
+  }, [rangeMenuReturnHref, router]);
+
+  const returnAfterPendingWrites = useCallback(async () => {
+    await persistenceQueue.current;
+    navigateToStudyParent();
+  }, [navigateToStudyParent]);
+
   const begin = useCallback(async (existing?: Session) => {
     if (startLock.current) return;
     startLock.current = true;
@@ -286,6 +311,13 @@ export function MobileStudyPage() {
       const list = !existing && search.get("range") !== "all" && hasRequestedRange ? available.slice(requestedRangeStart, requestedRangeStart + requestedRangeSize) : available;
       const sourceIds = list.map((item) => item.wordId);
       const matchingSession = existing || sessionForRange(studySessions, selectedBooks, requestedMode, selectedReview, sourceIds, true);
+      if (matchingSession) {
+        const nextReturnHref = readStudySelection(matchingSession.id)
+          || rangeMenuReturnHref
+          || (available.length > 50 ? sessionRangeMenuHref(selectedBooks, matchingSession.mode, matchingSession.includeReview) : null);
+        if (nextReturnHref !== rangeMenuReturnHref) setRangeMenuReturnHref(nextReturnHref);
+        rememberStudySelection(matchingSession.id, nextReturnHref);
+      }
       const byId = new Map(list.map((item) => [item.wordId, item]));
       const originalIds = matchingSession?.wordIds || shuffleNewRound(sourceIds);
       const queueIds = matchingSession ? (matchingSession.queue?.length ? matchingSession.queue : matchingSession.wordIds.slice(matchingSession.position || 0)).filter((id) => byId.has(id)) : originalIds;
@@ -322,6 +354,7 @@ export function MobileStudyPage() {
         const startedAt = changedAt;
         const payload = { id, bookIds: selectedBooks, mode: requestedMode, includeReview: selectedReview, wordIds: originalIds, queue: queueIds, loopMode: false, results: [], position: 0, revealed: false, ratings: {}, status: "active" };
         await queueMutation({ type: "session.create", payload });
+        rememberStudySelection(id, rangeMenuReturnHref);
         setStudySessions((current) => sortSessions([
           { ...payload, revision: 1, createdAt: startedAt, updatedAt: startedAt } as Session,
           ...current.map((session) => otherActiveSessions.some((activeSession) => activeSession.id === session.id) ? { ...session, status: "paused", revision: session.revision + 1, updatedAt: changedAt } : session),
@@ -338,7 +371,7 @@ export function MobileStudyPage() {
     } finally {
       startLock.current = false;
     }
-  }, [books, booksForScope, explicitStart, folders, getCards, hasRequestedRange, queueMutation, requestedFilters, requestedIncludeReview, requestedLimit, requestedMode, requestedRangeSize, requestedRangeStart, requestedScope, search, setCards, setElapsed, setIncludeReview, setInitialWordIds, setLoopMode, setMessage, setMode, setNotice, setPhase, setRangeMenu, setResults, setRoundQueue, setSessionId, setSessionStartedAt, setSessionTitle, setShowMeaning, setShowReading, setStudySessions, studySessions]);
+  }, [books, booksForScope, explicitStart, folders, getCards, hasRequestedRange, queueMutation, rangeMenuReturnHref, requestedFilters, requestedIncludeReview, requestedLimit, requestedMode, requestedRangeSize, requestedRangeStart, requestedScope, search, setCards, setElapsed, setIncludeReview, setInitialWordIds, setLoopMode, setMessage, setMode, setNotice, setPhase, setRangeMenu, setRangeMenuReturnHref, setResults, setRoundQueue, setSessionId, setSessionStartedAt, setSessionTitle, setShowMeaning, setShowReading, setStudySessions, studySessions]);
 
   useEffect(() => {
     if (!initialized || initializationHandled.current) return;
@@ -357,8 +390,8 @@ export function MobileStudyPage() {
       await saveSession({ queue: roundQueue, loopMode, results, position: results.length, revealed: false, status: "paused" });
     }
     catch { setNotice("학습 상태를 저장하지 못해 화면을 닫지 않았습니다."); return; }
-    router.push("/books");
-  }, [loopMode, results, roundQueue, router, saveSession, setNotice]);
+    navigateToStudyParent();
+  }, [loopMode, navigateToStudyParent, results, roundQueue, saveSession, setNotice]);
 
   const toggleLoop = useCallback(() => {
     const next = !loopMode;
@@ -411,7 +444,7 @@ export function MobileStudyPage() {
     if (restartLock.current || !sessionId) return;
     const latest = new Map(results.map((item) => [item.wordId, item.rating]));
     const nextCards = shuffleNewRound(onlyWrong ? cards.filter((item) => ["again", "hard"].includes(latest.get(item.wordId) || "")) : cards);
-    if (!nextCards.length) { router.push("/books"); return; }
+    if (!nextCards.length) { await returnAfterPendingWrites(); return; }
     restartLock.current = true;
     setRestartPending(true);
     const id = "study-" + crypto.randomUUID();
@@ -420,6 +453,7 @@ export function MobileStudyPage() {
     try {
       await persistenceQueue.current;
       await queueMutation({ type: "session.restart", targetId: sessionId, expectedRevision: revision.current, payload: { id, bookIds, mode: onlyWrong ? "weak" : mode, includeReview: onlyWrong ? true : includeReview, wordIds, queue: wordIds, loopMode: false, results: [], position: 0, revealed: false, ratings: {}, status: "active" } });
+      rememberStudySelection(id, rangeMenuReturnHref);
       setCards(nextCards); setRoundQueue(wordIds); setInitialWordIds(wordIds); setResults([]); setLoopMode(false); setShowMeaning(false); setShowReading(false); setSessionId(id); setSessionStartedAt(new Date().toISOString()); setElapsed(0); revision.current = 1; ratingLock.current = false; setRestartOpen(false); setNotice(""); setPhase("study");
     } catch {
       setNotice("새 라운드를 저장하지 못했습니다. 현재 학습 상태는 그대로 유지됩니다.");
@@ -427,7 +461,7 @@ export function MobileStudyPage() {
       restartLock.current = false;
       setRestartPending(false);
     }
-  }, [cards, includeReview, mode, queueMutation, results, router, sessionId, setCards, setElapsed, setInitialWordIds, setLoopMode, setNotice, setPhase, setRestartOpen, setRestartPending, setResults, setRoundQueue, setSessionId, setSessionStartedAt, setShowMeaning, setShowReading]);
+  }, [cards, includeReview, mode, queueMutation, rangeMenuReturnHref, results, returnAfterPendingWrites, sessionId, setCards, setElapsed, setInitialWordIds, setLoopMode, setNotice, setPhase, setRestartOpen, setRestartPending, setResults, setRoundQueue, setSessionId, setSessionStartedAt, setShowMeaning, setShowReading]);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -474,7 +508,7 @@ export function MobileStudyPage() {
       <div className="mx-auto flex h-[100dvh] max-w-[480px] flex-col overflow-hidden">
         {notice ? <p role="alert" className="mx-3 mt-[max(8px,env(safe-area-inset-top))] rounded-lg border border-amber-900 bg-amber-950 p-2 text-xs text-amber-200">{notice}</p> : null}
         <header className="flex shrink-0 items-center gap-2 px-3 pt-[max(8px,env(safe-area-inset-top))]">
-          <button aria-label="학습 중단" onClick={() => void pause()} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-app-muted"><ArrowLeft className="h-5 w-5" /></button>
+          <button aria-label={rangeMenuReturnHref ? "세트 선택으로 돌아가기" : "학습 중단"} onClick={() => void pause()} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-app-muted"><ArrowLeft className="h-5 w-5" /></button>
           <strong aria-label="학습 범위" className="min-w-0 flex-1 truncate text-sm">{sessionTitle}</strong>
           <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-app-muted">{completed + 1} / {initialWordIds.length}</span>
           <button aria-label="학습 처음부터 시작" onClick={() => setRestartOpen(true)} className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-bold text-app-muted hover:bg-app-raised hover:text-app-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent"><RotateCcw className="h-4 w-4" /><span>처음부터</span></button>
@@ -521,10 +555,10 @@ export function MobileStudyPage() {
     const latest = new Map(results.map((item) => [item.wordId, item.rating]));
     const wrong = [...latest.values()].filter((rating) => rating === "again" || rating === "hard").length;
     const known = [...latest.values()].filter((rating) => rating === "good" || rating === "easy").length;
-    return <><section className="fixed inset-0 z-50 flex bg-app-bg px-4 text-app-text"><div className="m-auto w-full max-w-[480px] rounded-3xl border border-app-border bg-app-surface p-7 text-center"><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-app-accent-surface text-2xl text-app-accent">✓</div><h1 className="mt-5 text-2xl font-black">학습을 마쳤습니다</h1><div className="mt-5 grid grid-cols-3 gap-3"><div><b className="block text-2xl text-app-accent">{known}</b><span className="text-xs text-app-muted">알고 있음</span></div><div><b className="block text-2xl text-app-warning">{wrong}</b><span className="text-xs text-app-muted">다시 학습</span></div><div><b className="block text-2xl">{formatElapsed(elapsed)}</b><span className="text-xs text-app-muted">소요 시간</span></div></div>{notice ? <p role="alert" className="mt-4 rounded-xl border border-amber-900 bg-amber-950 p-3 text-sm text-amber-200">{notice}</p> : null}{wrong ? <Button className="mt-7 w-full" onClick={() => void restart(true)}><RotateCcw className="h-4 w-4" />모르는 것만 다시 ({wrong})</Button> : null}<Button variant="outline" className="mt-3 w-full" onClick={() => setRestartOpen(true)}>처음부터 다시</Button><Button variant="ghost" className="mt-2 w-full" onClick={() => router.push("/books")}>단어장으로</Button></div></section><RestartDialog open={restartOpen} pending={restartPending} onOpenChange={setRestartOpen} onConfirm={() => void restart(false)} /></>;
+    return <><section className="fixed inset-0 z-50 flex bg-app-bg px-4 text-app-text"><div className="m-auto w-full max-w-[480px] rounded-3xl border border-app-border bg-app-surface p-7 text-center"><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-app-accent-surface text-2xl text-app-accent">✓</div><h1 className="mt-5 text-2xl font-black">학습을 마쳤습니다</h1><div className="mt-5 grid grid-cols-3 gap-3"><div><b className="block text-2xl text-app-accent">{known}</b><span className="text-xs text-app-muted">알고 있음</span></div><div><b className="block text-2xl text-app-warning">{wrong}</b><span className="text-xs text-app-muted">다시 학습</span></div><div><b className="block text-2xl">{formatElapsed(elapsed)}</b><span className="text-xs text-app-muted">소요 시간</span></div></div>{notice ? <p role="alert" className="mt-4 rounded-xl border border-amber-900 bg-amber-950 p-3 text-sm text-amber-200">{notice}</p> : null}{wrong ? <Button className="mt-7 w-full" onClick={() => void restart(true)}><RotateCcw className="h-4 w-4" />모르는 것만 다시 ({wrong})</Button> : null}<Button variant="outline" className="mt-3 w-full" onClick={() => setRestartOpen(true)}>처음부터 다시</Button><Button variant="ghost" className="mt-2 w-full" onClick={() => void returnAfterPendingWrites()}>{rangeMenuReturnHref ? "세트 선택으로" : "단어장으로"}</Button></div></section><RestartDialog open={restartOpen} pending={restartPending} onOpenChange={setRestartOpen} onConfirm={() => void restart(false)} /></>;
   }
 
-  return <div className="mx-auto max-w-md rounded-2xl border border-app-border bg-app-surface p-6 text-center"><p role="alert" className="text-sm text-app-muted">{message || "학습할 카드를 찾지 못했습니다."}</p><Button asChild variant="outline" className="mt-5 w-full"><Link href="/books">단어장으로</Link></Button></div>;
+  return <div className="mx-auto max-w-md rounded-2xl border border-app-border bg-app-surface p-6 text-center"><p role="alert" className="text-sm text-app-muted">{message || "학습할 카드를 찾지 못했습니다."}</p><Button asChild variant="outline" className="mt-5 w-full"><a href={rangeMenuReturnHref || "/books"}>{rangeMenuReturnHref ? "세트 선택으로" : "단어장으로"}</a></Button></div>;
 }
 
 function rangeHref(baseQuery: string, range: CardRange | null) {
